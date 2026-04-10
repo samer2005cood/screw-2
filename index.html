@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <title>سكرو سمارة الاحترافية</title>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Cairo:wght@700&display=swap');
+        body { background: #0a192f; color: white; font-family: 'Cairo', sans-serif; text-align: center; margin: 0; overflow-x: hidden; }
+        #status-bar { background: #ffd700; color: black; padding: 15px; font-weight: bold; position: sticky; top: 0; z-index: 100; box-shadow: 0 5px 15px rgba(0,0,0,0.3); }
+        .card { width: 90px; height: 130px; border: 2px solid white; border-radius: 12px; display: inline-block; margin: 8px; cursor: pointer; background: #112240; position: relative; transition: 0.3s; }
+        .card:hover { transform: translateY(-5px); border-color: #ffd700; }
+        .card-front { background: white; color: black; height: 100%; width: 100%; border-radius: 10px; display: flex; flex-direction: column; justify-content: center; }
+        .emoji { font-size: 35px; } .val { font-size: 20px; font-weight: bold; }
+        #overlay { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.95); z-index: 2000; flex-direction: column; align-items: center; justify-content: center; }
+        .hand-container { background: rgba(17, 34, 64, 0.8); width: 90%; margin: 20px auto; padding: 20px; border-radius: 30px; border: 2px solid #1a3055; }
+        #screw-btn { background: #e94560; color: white; padding: 15px 50px; border-radius: 30px; font-size: 20px; border: none; cursor: pointer; font-weight: bold; margin-top: 10px; }
+    </style>
+</head>
+<body>
+    <div id="overlay">
+        <h2 id="overlay-title" style="color:#ffd700"></h2>
+        <div id="overlay-content"></div>
+        <button id="close-overlay" style="margin-top:20px; padding:10px 30px; display:none;" onclick="document.getElementById('overlay').style.display='none'">إغلاق</button>
+    </div>
+
+    <div id="status-bar">جاري التحميل...</div>
+    
+    <div style="margin: 25px; display: flex; justify-content: center; gap: 30px; align-items: center;">
+        <div class="card" id="deck-btn"><div style="margin-top:45px; color:#ffd700; font-size:25px">S</div></div>
+        <div id="drawn-zone" style="width: 95px; height: 135px; border: 2px dashed #444; border-radius: 15px;"></div>
+        <div class="card" id="discard-box"></div>
+    </div>
+
+    <div class="hand-container">
+        <div id="player-hand"></div>
+    </div>
+
+    <button id="screw-btn">ســكرو !</button>
+
+    <script src="/socket.io/socket.io.js"></script>
+    <script>
+        const socket = io();
+        let myHand = [], isMyTurn = false, currentlyDrawn = null, peeks = 2, canPlay = false, actionPhase = null;
+        let myName = prompt("اكتب اسمك يا بطل:") || "لاعب";
+        socket.emit('joinGame', myName);
+
+        function getCardHTML(card) {
+            return `<div class="card-front" style="background:${card.c||'white'}"><div class="emoji">${card.e}</div><div class="val">${card.v}</div><div style="font-size:10px; color:red">${card.p||''}</div></div>`;
+        }
+
+        function renderMyHand() {
+            const container = document.getElementById('player-hand');
+            container.innerHTML = '';
+            myHand.forEach((card, i) => {
+                const div = document.createElement('div');
+                div.className = 'card';
+                div.innerHTML = `<div id="c-${i}" style="margin-top:45px; color:#ffd700; font-size:25px">S</div>`;
+                div.onclick = () => {
+                    if (peeks > 0) {
+                        div.innerHTML = getCardHTML(card);
+                        peeks--;
+                        setTimeout(() => { div.innerHTML = 'S'; if(peeks === 0) socket.emit('finishPeek'); updateStatus(); }, 2500);
+                    } else if (currentlyDrawn && isMyTurn) {
+                        socket.emit('swapCard', { index: i, drawnCard: currentlyDrawn, oldCard: myHand[i] });
+                        currentlyDrawn = null; document.getElementById('drawn-zone').innerHTML = '';
+                    } else if (actionPhase === 'basra') {
+                        socket.emit('executeBasra', i);
+                        actionPhase = null;
+                        document.getElementById('status-bar').innerText = "تمت البصرة!";
+                    }
+                };
+                container.appendChild(div);
+            });
+        }
+
+        socket.on('triggerAction', (data) => {
+            const overlay = document.getElementById('overlay');
+            const content = document.getElementById('overlay-content');
+            if (data.type === 'basra') {
+                actionPhase = 'basra';
+                alert("🗑️ بصرة! اختار كارت من إيدك دلوقتى ارميه");
+                return;
+            }
+            overlay.style.display = 'flex';
+            content.innerHTML = '';
+            document.getElementById('close-overlay').style.display = 'block';
+            
+            let list = (data.type === 'self') ? myHand : data.oppHand;
+            document.getElementById('overlay-title').innerText = (data.type === 'self') ? "👁️ بص في ورقتك" : `🕵️ بص عند ${data.oppName}`;
+            
+            list.forEach((card, i) => {
+                const d = document.createElement('div'); d.className = 'card'; d.innerText = 'S';
+                d.onclick = () => { d.innerHTML = getCardHTML(card); };
+                content.appendChild(d);
+            });
+        });
+
+        socket.on('gameStart', d => { myHand = d.hand; isMyTurn = d.isMyTurn; renderMyHand(); updateStatus(); });
+        socket.on('allPlayersReady', (id) => { canPlay = true; isMyTurn = (socket.id === id); updateStatus(); alert("بدأ اللعب! استعنا على الشقا بالله"); });
+        socket.on('turnChanged', id => { isMyTurn = (socket.id === id); updateStatus(); });
+        socket.on('cardDrawn', c => { currentlyDrawn = c; document.getElementById('drawn-zone').innerHTML = `<div class="card">${getCardHTML(c)}</div>`; });
+        socket.on('handUpdated', h => { myHand = h; renderMyHand(); });
+        socket.on('updateDiscard', c => { document.getElementById('discard-box').innerHTML = getCardHTML(c); });
+        
+        function updateStatus() {
+            const bar = document.getElementById('status-bar');
+            if (peeks > 0) bar.innerText = `مرحلة المعاينة: اقلب ${peeks} كروت`;
+            else if (!canPlay) bar.innerText = "انتظر اللاعب الآخر...";
+            else if (isMyTurn) { bar.innerText = "دورك يا " + myName; bar.style.background = "#2ecc71"; }
+            else { bar.innerText = "دور اللاعب الآخر"; bar.style.background = "#e74c3c"; }
+        }
+
+        document.getElementById('deck-btn').onclick = () => { if(isMyTurn && canPlay && !currentlyDrawn) socket.emit('drawFromDeck'); };
+        document.getElementById('discard-box').onclick = () => { if(currentlyDrawn && isMyTurn) { socket.emit('discardDrawnCard', currentlyDrawn); currentlyDrawn = null; document.getElementById('drawn-zone').innerHTML = ''; } };
+        document.getElementById('screw-btn').onclick = () => { if(canPlay) socket.emit('callScrew'); };
+
+        socket.on('revealAll', d => {
+            const overlay = document.getElementById('overlay');
+            overlay.style.display = 'flex';
+            document.getElementById('overlay-title').innerText = "🏁 نتيجة الماتش 🏁";
+            document.getElementById('overlay-content').innerHTML = `<div style="background:#ffd700; color:black; padding:30px; border-radius:20px; font-size:25px">مبروك لـ 🏆 ${d.winner.name}<br>بمجموع نقط: ${d.winner.score}</div>`;
+            document.getElementById('close-overlay').style.display = 'block';
+            document.getElementById('close-overlay').innerText = "العب تاني";
+            document.getElementById('close-overlay').onclick = () => location.reload();
+        });
+    </script>
+</body>
+</html>
